@@ -106,6 +106,8 @@ ul.list li{margin:3px 0}
 svg.spark{width:100%;height:auto;display:block;color:var(--wine)}
 @media (prefers-color-scheme:dark){svg.spark{color:#e58aa7}}
 textarea.bk{height:90px;font-size:12px}
+.field input.warn,.field select.warn{border-color:#d98b1f;box-shadow:0 0 0 2px rgba(217,139,31,.28)}
+img.thumb{width:72px;height:96px;object-fit:cover;border-radius:8px;flex:none}
 </style>
 
 <header class="top"><h1>🍷 Ma Cave</h1><span id="hdinfo" style="font-size:14px;opacity:.85"></span></header>
@@ -126,6 +128,7 @@ textarea.bk{height:90px;font-size:12px}
     <div class="panel"><h2>Saisir le code</h2>
       <div class="grid2" style="grid-template-columns:1fr auto"><input id="manual" class="search" inputmode="numeric" placeholder="ex. 3760123456789"><button class="btn primary" data-act="manualcode">OK</button></div></div>
     <button class="btn block" data-act="newblank">➕ Ajouter sans code-barres</button>
+    <div id="keybox"></div>
     <div id="scanres"></div>
     <p class="note" id="scannote"></p>
   </section>
@@ -296,6 +299,7 @@ function normalizeAI(o){
   if(!f.region&&f.appellation)f.region=regionOf(f.appellation);
   return f;
 }
+function lowOf(o){const ok=['name','producer','appellation','region','color','grapes','vintage','format'];const a=o&&Array.isArray(o.incertains)?o.incertains:[];return a.map(x=>norm(x)).map(x=>({nom:'name',name:'name',domaine:'producer',producteur:'producer',producer:'producer',appellation:'appellation',region:'region',couleur:'color',color:'color',cepages:'grapes',grapes:'grapes',millesime:'vintage',vintage:'vintage',format:'format'}[x])).filter((x,i,arr)=>x&&ok.includes(x)&&arr.indexOf(x)===i);}
 function parseLabelText(text){
   const raw=String(text||'');
   const nt=' '+norm(raw).replace(/[^a-z0-9]+/g,' ').trim()+' ';
@@ -426,7 +430,7 @@ function renderStats(){
   <div class="panel"><h2>Par couleur</h2><div class="legend">${Object.entries(colors).map(([c,n])=>`<span><i class="sw c-${c}" style="display:inline-block;width:10px;height:10px;border-radius:50%"></i> ${COLOR_LABEL[c]||c} <b>${n}</b></span>`).join('')||'<span class="sub">—</span>'}</div></div>
   <div class="panel"><h2>Lecture d’étiquettes par IA</h2>
    <p class="sub" style="margin:0 0 10px">${getKey()?'✅ Clé enregistrée sur cet appareil : la lecture utilise l’IA de Claude.':'Sans clé, la lecture utilise une reconnaissance de texte gratuite, nettement moins fiable sur les étiquettes décoratives.'}</p>
-   ${getKey()?'<button class="btn block danger" data-act="delkey">Supprimer la clé</button>':`<div class="field"><label for="apikey">Clé API Anthropic (facultative)</label><input id="apikey" type="password" autocomplete="off" placeholder="sk-ant-…"></div>
+   ${getKey()?`<button class="btn block" data-act="toggleprecise">Mode précis (OCR + IA) : ${getPrecise()?'activé':'désactivé'}</button><p class="hint" style="margin:-4px 0 10px">${getPrecise()?'Plus fiable sur les petits caractères, mais plus lent (10 à 30 s).':'Plus rapide : l’IA lit seulement la photo.'}</p><button class="btn block danger" data-act="delkey">Supprimer la clé</button>`:`<div class="field"><label for="apikey">Clé API Anthropic (facultative)</label><input id="apikey" type="password" autocomplete="off" placeholder="sk-ant-…"></div>
    <button class="btn block" data-act="savekey">Enregistrer la clé</button>
    <p class="hint">Créez-la sur console.anthropic.com (API keys), avec une limite de dépense basse. Elle reste sur ce téléphone et n’est jamais incluse dans la sauvegarde. Compter environ 1 centime par photo.</p>`}</div>
   <div class="panel"><h2>Sauvegarde</h2>
@@ -499,6 +503,7 @@ function opt(list,sel,lab){return list.map(v=>`<option value="${esc(v)}"${v===se
 function formHTML(b){
   const w=b.win||{};const fp=firstPrice(b);const pd=(sortedPrices(b)[0]||{}).d||today();
   return `<label class="btn block" style="cursor:pointer">📖 Lire l’étiquette avec la caméra<input id="f_lab" type="file" accept="image/*" capture="environment" hidden></label>
+  <div id="lab_info"></div>
   <div class="field"><label for="f_barcode">Code-barres</label><input id="f_barcode" inputmode="numeric" value="${esc(b.barcode)}"></div>
   <div class="field"><label for="f_name">Nom de la cuvée / du château *</label><input id="f_name" value="${esc(b.name)}" required></div>
   <div class="field"><label for="f_producer">Domaine / producteur</label><input id="f_producer" value="${esc(b.producer)}"></div>
@@ -535,7 +540,7 @@ function refreshEst(){
 function openForm(b,isNew){
   curId=isNew?null:b.id;ui.draft=isNew?b:null;
   openSheet(isNew?'Nouvelle bouteille':'Modifier',formHTML(b));refreshEst();
-  $('#sheet .bd').addEventListener('input',refreshEst);
+  $('#sheet .bd').addEventListener('input',e=>{e.target.classList&&e.target.classList.remove('warn');refreshEst();});
 }
 function saveForm(){
   const f=readForm();if(!f.name){toast('Indiquez un nom.');$('#f_name').focus();return;}
@@ -573,16 +578,17 @@ document.addEventListener('click',e=>{
    case 'exportfile':exportFile();break;
    case 'exportcopy':exportCopy();break;
    case 'importtext':importJSON($('#imptext').value);break;
-   case 'savekey':{const k=($('#apikey').value||'').trim();if(!/^sk-ant-/.test(k)){toast('Clé invalide : elle commence par sk-ant-');break;}try{localStorage.setItem('macave.key',k);}catch(e){toast('Enregistrement impossible ici.');break;}renderStats();toast('Clé enregistrée sur cet appareil');break;}
-   case 'delkey':try{localStorage.removeItem('macave.key');}catch(e){}renderStats();toast('Clé supprimée');break;
+   case 'savekey':{const inp=a.closest('.panel').querySelector('input[type=password]');const k=((inp&&inp.value)||'').trim();if(!/^sk-ant-/.test(k)){toast('Clé invalide : elle commence par sk-ant-');break;}try{localStorage.setItem('macave.key',k);}catch(e){toast('Enregistrement impossible ici.');break;}render();toast('Clé enregistrée sur cet appareil');break;}
+   case 'delkey':try{localStorage.removeItem('macave.key');}catch(e){}render();toast('Clé supprimée');break;
+   case 'toggleprecise':try{localStorage.setItem('macave.precise',getPrecise()?'0':'1');}catch(e){}render();break;
   }
 });
 document.addEventListener('change',e=>{
   if(e.target.id==='photo'&&e.target.files[0])photoScan(e.target.files[0]);
   if(e.target.id==='impfile'&&e.target.files[0])e.target.files[0].text().then(importJSON);
   if(e.target.id==='lab'&&e.target.files[0]){const file=e.target.files[0];e.target.value='';
-    labelFromFile(file,r=>openForm(newBottle({...nonEmpty(r.f),barcode:r.barcode||'',notes:(r.src==='ocr'&&!r.f.name&&r.raw)?'Texte lu : '+r.raw.replace(/\s+/g,' ').slice(0,300):''}),true));}
-  if(e.target.id==='f_lab'&&e.target.files[0]){const file=e.target.files[0];e.target.value='';labelFromFile(file,r=>fillForm(r.f,r.barcode));}
+    labelFromFile(file,r=>{openForm(newBottle({...nonEmpty(r.f),barcode:r.barcode||'',notes:(r.src==='ocr'&&!r.f.name&&r.raw)?'Texte lu : '+r.raw.replace(/\s+/g,' ').slice(0,300):''}),true);markLabel(r);});}
+  if(e.target.id==='f_lab'&&e.target.files[0]){const file=e.target.files[0];e.target.value='';labelFromFile(file,r=>{fillForm(r.f,r.barcode);markLabel(r);});}
 });
 
 function newBottle(o){return {id:uid(),barcode:'',name:'',producer:'',appellation:'',region:'',color:'rouge',grapes:'',vintage:'',qty:1,format:'75 cl',location:'',notes:'',prices:[],drunk:0,win:null,added:today(),...o};}
@@ -658,53 +664,82 @@ $('#scannote').textContent='Astuce : « Lire l’étiquette » remplit la fiche 
 
 /* ---------- Lecture d'étiquette ---------- */
 const MODEL='claude-sonnet-5-5';
-const LABEL_PROMPT='Tu lis la photo de l’étiquette d’une bouteille de vin. Extrais uniquement ce qui est écrit ou clairement déductible de l’étiquette, sans rien inventer. Réponds avec UN SEUL objet JSON, sans aucun texte autour, de la forme : {"name":"nom de la cuvée ou du château","producer":"domaine ou producteur si différent du nom","appellation":"appellation exacte (ex. Saint-Julien, Chablis Premier Cru)","region":"région viticole","color":"rouge|blanc|rosé|effervescent|liquoreux|doux","grapes":"cépages s’ils sont indiqués","vintage":"millésime sur 4 chiffres","format":"ex. 75 cl"}. Mets une chaîne vide pour toute information absente ou illisible.';
+const LABEL_PROMPT='Tu lis la photo de l’étiquette d’une bouteille de vin. Extrais ce qui est écrit sur l’étiquette, sans rien inventer. Réponds avec UN SEUL objet JSON, sans aucun texte autour, de la forme : {"name":"nom de la cuvée ou du château","producer":"domaine ou producteur si différent du nom","appellation":"appellation exacte (ex. Saint-Julien, Chablis Premier Cru)","region":"région viticole","color":"rouge|blanc|rosé|effervescent|liquoreux|doux","grapes":"cépages","vintage":"millésime sur 4 chiffres","format":"ex. 75 cl","incertains":["noms des champs douteux, peu lisibles ou déduits plutôt que lus"]}. Mets une chaîne vide pour toute information absente ou illisible. Si tu complètes une information qui n’est pas écrite (région d’après l’appellation, cépages d’après l’appellation), garde-la mais ajoute son champ dans "incertains". Les champs possibles sont : name, producer, appellation, region, color, grapes, vintage, format.';
+const TESS='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
 const getKey=()=>{try{return localStorage.getItem('macave.key')||'';}catch(e){return '';}};
+const getPrecise=()=>{try{return localStorage.getItem('macave.precise')!=='0';}catch(e){return true;}};
 function b64Blob(b64,type){const bin=atob(b64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type});}
 function loadScript(src){return new Promise((res,rej)=>{if(document.querySelector('script[src="'+src+'"]'))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('chargement'));document.head.appendChild(s);});}
+function scaled(bmp,max,upTo){const k=Math.min(max/Math.max(bmp.width,bmp.height),upTo||1);const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bmp.width*k));c.height=Math.max(1,Math.round(bmp.height*k));c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);return c;}
 async function prepImage(file){
   const bmp=await createImageBitmap(file);
-  const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
-  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
-  c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  const c=scaled(bmp,1600,1);
   const dataUrl=c.toDataURL('image/jpeg',0.85),b64=dataUrl.split(',')[1];
-  return {canvas:c,dataUrl,b64,blob:b64Blob(b64,'image/jpeg')};
+  return {bmp,canvas:c,dataUrl,b64,blob:b64Blob(b64,'image/jpeg'),thumb:scaled(bmp,320,1).toDataURL('image/jpeg',0.7)};
+}
+/* Image préparée pour l'OCR : niveaux de gris, contraste étiré ; version inversée pour le texte clair sur fond sombre */
+function ocrCanvases(bmp){
+  const c=scaled(bmp,2000,2),x=c.getContext('2d'),d=x.getImageData(0,0,c.width,c.height),px=d.data,h=new Uint32Array(256);
+  for(let i=0;i<px.length;i+=4){const g=((px[i]*299+px[i+1]*587+px[i+2]*114)/1000)|0;px[i]=g;h[g]++;}
+  const tot=c.width*c.height;let lo=0,hi=255,s=0;
+  for(let i=0;i<256;i++){s+=h[i];if(s>tot*0.02){lo=i;break;}}s=0;
+  for(let i=255;i>=0;i--){s+=h[i];if(s>tot*0.02){hi=i;break;}}
+  const rg=Math.max(1,hi-lo),out=[];
+  for(const inv of [false,true]){
+    const e=x.createImageData(c.width,c.height),q=e.data;
+    for(let i=0;i<px.length;i+=4){let v=Math.max(0,Math.min(255,(px[i]-lo)*255/rg));if(inv)v=255-v;q[i]=q[i+1]=q[i+2]=v;q[i+3]=255;}
+    const o=document.createElement('canvas');o.width=c.width;o.height=c.height;o.getContext('2d').putImageData(e,0,0);out.push(o);
+  }
+  return out;
+}
+async function ocrText(img){
+  if(!window.Tesseract)await loadScript(TESS);
+  const w=await Tesseract.createWorker('fra');
+  try{
+    await w.setParameters({tessedit_pageseg_mode:'11'});
+    const parts=[];
+    for(const cv of ocrCanvases(img.bmp)){const r=await w.recognize(cv);parts.push((r.data.text||'').trim());}
+    return parts.filter(Boolean).join('\n---\n');
+  }finally{try{await w.terminate();}catch(e){}}
 }
 async function barcodeFrom(canvas){
   try{if('BarcodeDetector' in window){const r=await new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e']}).detect(canvas);if(r.length)return r[0].rawValue;}}catch(e){}
   return '';
 }
 async function readLabel(file){
-  const img=await prepImage(file);let note='';
+  const img=await prepImage(file);let note='',ocr='';
+  const done=async(src,o,low,extra)=>({src,f:normalizeAI(o),low:lowOf(o),thumb:img.thumb,ocr:!!ocr,barcode:await barcodeFrom(img.canvas),...extra});
   // 1) Claude intégré à la page (aperçu dans Claude.ai)
   try{
     if(window.claude&&typeof window.claude.use==='function'){
       const sample=await Promise.race([window.claude.use('sample'),new Promise(r=>setTimeout(()=>r(null),5000))]);
       if(sample&&typeof sample.limits==='function'){
         const lim=await sample.limits();
-        if(lim&&lim.images){const o=await sample.json(LABEL_PROMPT,{images:[img.blob],cache:false});return {src:'ia',f:normalizeAI(o),barcode:await barcodeFrom(img.canvas)};}
+        if(lim&&lim.images){const o=await sample.json(LABEL_PROMPT,{images:[img.blob],cache:false});return await done('ia',o);}
       }
     }
   }catch(e){}
-  // 2) Clé API Anthropic enregistrée sur l'appareil
+  // 2) OCR local (mode précis, ou secours sans clé), puis IA avec photo + texte
   const key=getKey();
+  if(key?getPrecise():true){
+    toast('Lecture du texte (OCR)… première fois : téléchargement ~15 Mo',120000);
+    try{ocr=await Promise.race([ocrText(img),new Promise((_,rej)=>setTimeout(()=>rej(new Error('lent')),60000))]);}catch(e){ocr='';}
+  }
   if(key){
+    toast('Analyse IA de l’étiquette…',90000);
     try{
+      const txt=LABEL_PROMPT+(ocr?'\n\nVoici aussi le texte brut obtenu par OCR, en deux passes (image normale puis inversée). Il contient des erreurs, des mots coupés ou manquants : la photo fait foi, utilise l’OCR pour mieux lire les petits caractères et corrige ses fautes.\n<ocr>\n'+ocr.slice(0,3000)+'\n</ocr>':'');
       const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-        body:JSON.stringify({model:MODEL,max_tokens:500,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:img.b64}},{type:'text',text:LABEL_PROMPT}]}]})});
+        body:JSON.stringify({model:MODEL,max_tokens:600,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:'image/jpeg',data:img.b64}},{type:'text',text:txt}]}]})});
       if(r.status===401||r.status===403)note='Clé API refusée. ';
       else if(!r.ok)note='Service IA indisponible ('+r.status+'). ';
       else{const j=await r.json();const t=(j.content||[]).map(c=>c.text||'').join('');const m=t.match(/\{[\s\S]*\}/);
-        if(m)return {src:'ia',f:normalizeAI(JSON.parse(m[0])),barcode:await barcodeFrom(img.canvas)};}
+        if(m)return await done('ia',JSON.parse(m[0]));note='Réponse IA illisible. ';}
     }catch(e){note='IA injoignable. ';}
   }
-  // 3) Secours : reconnaissance de texte intégrée (Tesseract), moins fiable
-  try{
-    toast(note+'Lecture hors IA en cours (première fois : téléchargement ~15 Mo)…',90000);
-    await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
-    const res=await Tesseract.recognize(img.dataUrl,'fra');
-    return {src:'ocr',f:parseLabelText(res.data.text),raw:res.data.text,barcode:await barcodeFrom(img.canvas),note};
-  }catch(e){throw new Error(note+'aucun moyen de lecture disponible ici. Saisissez les informations à la main.');}
+  // 3) Secours : analyse du texte OCR seul
+  if(ocr)return {src:'ocr',f:parseLabelText(ocr),low:[],raw:ocr,thumb:img.thumb,ocr:true,barcode:await barcodeFrom(img.canvas),note};
+  throw new Error(note+'Lecture impossible ici. Saisissez les informations à la main.');
 }
 async function labelFromFile(file,apply){
   toast('Lecture de l’étiquette… quelques secondes',90000);
@@ -712,8 +747,18 @@ async function labelFromFile(file,apply){
     const r=await readLabel(file);
     if(!Object.values(r.f).some(Boolean)){toast('Rien de lisible. Cadrez l’étiquette bien à plat, sans reflet, et rapprochez-vous.',5000);return;}
     apply(r);
-    toast(r.src==='ia'?'Étiquette lue : vérifiez les informations.':'Lecture hors IA, moins fiable : vérifiez chaque champ.',5000);
+    toast((r.note||'')+(r.src==='ia'?'Étiquette lue : vérifiez les champs signalés.':'Lecture par OCR seul, peu fiable : ajoutez une clé API (Bilan) pour la lecture IA.'),6000);
   }catch(e){toast(e.message||'Lecture impossible.',6000);}
+}
+function markLabel(r){
+  const ids={name:'f_name',producer:'f_producer',appellation:'f_app',region:'f_region',color:'f_color',grapes:'f_grapes',vintage:'f_vintage',format:'f_format'};
+  (r.low||[]).forEach(k=>{const e=$('#'+ids[k]);if(e&&e.value)e.classList.add('warn');});
+  const box=$('#lab_info');if(!box)return;
+  box.innerHTML='<div class="panel" style="display:flex;gap:10px;align-items:center">'+(r.thumb?'<img class="thumb" alt="Photo de l’étiquette" src="'+r.thumb+'">':'')+'<p class="hint" style="margin:0">'+(r.src==='ia'?'Lu par l’IA'+(r.ocr?' avec OCR':''):'Lu par OCR seul (peu fiable)')+'. '+((r.low||[]).length?'Champs en orange : incertains ou déduits, à vérifier.':'Vérifiez quand même chaque champ.')+'</p></div>';
+}
+function renderScanKey(){
+  const b=$('#keybox');if(!b)return;
+  b.innerHTML=(getKey()||window.claude)?'':'<div class="panel"><h2>⚠️ Lecture IA non activée</h2><p class="sub" style="margin:0 0 10px">Pour lire les étiquettes de façon fiable, collez une clé API Anthropic. Sans elle, seule une reconnaissance de texte basique est utilisée.</p><div class="field"><label>Clé API (sk-ant-…)</label><input type="password" autocomplete="off" placeholder="sk-ant-…"></div><button class="btn block" data-act="savekey">Enregistrer la clé</button><p class="hint">Créez-la sur console.anthropic.com (API keys), avec une limite de dépense basse : environ 1 centime par photo. Elle reste sur ce téléphone.</p></div>';
 }
 const nonEmpty=o=>Object.fromEntries(Object.entries(o).filter(e=>e[1]));
 function fillForm(f,barcode){
@@ -753,6 +798,7 @@ function loadSample(){
 function render(){
   if(ui.tab==='cave')renderList();
   if(ui.tab==='stats')renderStats();
+  if(ui.tab==='scan')renderScanKey();
 }
 load();render();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){try{navigator.serviceWorker.register('sw.js').catch(()=>{});}catch(e){}}
